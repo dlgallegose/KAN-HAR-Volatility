@@ -1,0 +1,341 @@
+---
+title: "KAN vs HAR Volatility"
+author: "Damian L. Gallegos-Espinoza"
+format:
+  dashboard:
+    orientation: rows
+    scrolling: true
+---
+
+```{python}
+#| include: false
+# Purpose: the ECON 5371 term-project dashboard. It shows the data (raw and transformed series), the
+#          estimation results and the forecasts and main findings of the paper "Testing Whether
+#          Kolmogorov-Arnold Networks Improve on the HAR Model of Realized Volatility".
+# Inputs:  data/*.csv, written by code/export_dashboard_data.py from the saved Colab runs.
+# Outputs: the rendered dashboard (quarto render), published to GitHub Pages.
+import pandas as pd
+import numpy as np
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+from IPython.display import HTML, display
+
+from functions import (MARKETS, SHORT, MODELS, BLUE, ORANGE, TEAL, GRAY, MUTED, RULE, SOFT, BAND, GRID, BLACK,
+                       UNBOUNDED, RIVAL, MARKET_COLORS, LOGRV_RANGE, load_data, style, line,
+                       market_dropdown_figure, qlike_table, blowup_counts, fmt)
+
+D = load_data()
+q1_all = D["q1"][D["q1"]["sample"] == "all"].set_index("market")
+q1_ex = D["q1"][D["q1"]["sample"] == "without Mar-May 2020"].set_index("market")
+q2 = D["q2"][D["q2"]["u"] == "zlu"].set_index("market")  # LeanKAN's total uncertainty, as in the paper
+CONFIG = {"displayModeBar": False, "responsive": True}
+
+
+def show(fig, legend=True, top=42):
+    """Display a plotly figure without the toolbar. It has no fixed size: it fills its card at any screen size."""
+    fig.update_layout(margin=dict(l=52, r=12, t=top, b=38), font=dict(size=13), autosize=True, height=None,
+                      legend_font_size=13)
+    fig.update_xaxes(automargin=True)
+    fig.update_yaxes(automargin=True)
+    if fig.layout.updatemenus and legend:  # market buttons sit on top, so the legend moves below the plot
+        fig.update_layout(legend=dict(orientation="h", y=-0.13, yanchor="top", x=0, xanchor="left"),
+                          margin=dict(b=72))
+    if not legend:
+        fig.update_layout(showlegend=False)
+    fig.show(config=CONFIG)
+
+
+def note(read, takeaway):
+    """A two-line caption under a chart: how to read it, and what it shows."""
+    display(HTML(f"<div class='chart-note'><p><b>How to read</b> {read}</p>"
+                 f"<p><b>Takeaway</b> {takeaway}</p></div>"))
+
+
+def table(df, caption="", bold_min_cols=None):
+    """Render a small DataFrame as an HTML table in the dashboard style; bold marks the lowest value per row."""
+    rows = []
+    for idx, r in df.iterrows():
+        best = r[bold_min_cols].astype(float).idxmin() if bold_min_cols else None
+        cells = "".join(
+            f"<td{' class=best' if c == best else ''}>{fmt(v) if not isinstance(v, str) else v}</td>"
+            for c, v in r.items())
+        rows.append(f"<tr><th scope='row' style='text-align:left'>{idx}</th>{cells}</tr>")
+    head = "".join(f"<th scope='col'>{c}</th>" for c in [df.index.name or ""] + list(df.columns))
+    cap = f"<caption>{caption}</caption>" if caption else ""
+    return HTML(f"<div class='tbl-wrap'><table class='tbl'>{cap}<thead><tr>{head}</tr></thead>"
+                f"<tbody>{''.join(rows)}</tbody></table></div>")
+```
+
+## Row {.masthead-row}
+
+```{python}
+n_beat = int((q1_all["gap_kan"] < 0).sum())
+n_warn = int((q2["p_one_sided"] < 0.05).sum())
+crypto_b = blowup_counts(D["q3_crypto"])
+days = int(q1_all["days"].sum())
+n_har = int((qlike_table(D["q1"])["Best"] == "Lev. HAR").sum())
+HTML(f"""<div class="masthead">
+  <span class="role">ECON 5371 term project · Realized volatility of five futures</span>
+  <span class="name">Does a Kolmogorov-Arnold network forecast volatility better than HAR?</span>
+  <p class="lede">A Kolmogorov-Arnold network (KAN) and four benchmarks forecast next-day realized variance (RV)
+  for E-mini S&amp;P 500, gold, crude oil, natural gas and corn futures. The test covers {days:,} days never used
+  for training, from January 2015 to September 2026, and QLIKE scores every forecast (lower is better).</p>
+  <div class="kpis">
+    <div class="kpi"><b>{n_beat} of 5</b><span>markets where the KAN beats leverage HAR</span></div>
+    <div class="kpi"><b>{n_har} of 5</b><span>markets where leverage HAR has the lowest loss</span></div>
+    <div class="kpi"><b>{n_warn} of 5</b><span>markets where KAN uncertainty warns of losses</span></div>
+    <div class="kpi"><b>{int(crypto_b['KAN-unbounded'])} &rarr; {int(crypto_b['KAN-bounded'])}</b><span>KAN risk blow-up days on crypto once the last layer is bounded</span></div>
+  </div>
+</div>""")
+```
+
+## Row {.row-main}
+
+### Column {.tabset width=50% title="The data: how volatile each market was, 2009 to 2026"}
+
+```{python}
+#| title: "log RV"
+traces = {m: [line(D["logrv"].index, D["logrv"][m], f"{MARKETS[m]}, log RV", MARKET_COLORS[m], 1.6)]
+          for m in MARKETS}
+fig = market_dropdown_figure(traces, ytitle="log RV, weekly mean", yrange=LOGRV_RANGE)
+_ = fig.add_vrect(x0="2015-01-02", x1=str(D["logrv"].index.max().date()), fillcolor=BAND, line_width=0,
+                  layer="below")
+_ = fig.add_annotation(x="2015-01-02", y=0.98, yref="paper", text="test period: forecasts scored here",
+                       showarrow=False, xanchor="left", xshift=6, yanchor="top", font=dict(size=11, color=MUTED))
+_ = fig.add_annotation(x="2015-01-02", y=0.98, yref="paper", text="training", showarrow=False,
+                       xanchor="right", xshift=-6, yanchor="top", font=dict(size=11, color=MUTED))
+_ = fig.add_vline(x="2020-03-16", line_dash="dot", line_color=MUTED, line_width=1)
+_ = fig.add_annotation(x="2020-03-16", y=0.06, yref="paper", text="COVID crash", showarrow=False,
+                       xanchor="left", xshift=4, font=dict(size=11, color=MUTED))
+show(fig, legend=False)
+note("The line is one market's realized volatility (log of realized variance, weekly average). Pick a market "
+     "with the buttons, and every market keeps the same scale. Models train on the white part and are "
+     "scored on the shaded part.",
+     "Volatility comes in long, slow waves with sharp spikes (2020 for stocks and oil, 2022 for corn). "
+     "That slow decay is exactly what the HAR model is built for.")
+```
+
+```{python}
+#| title: "RV (raw)"
+traces = {m: [line(D["rv"].index, D["rv"][m], f"{MARKETS[m]}, RV", MARKET_COLORS[m], 1.6)] for m in MARKETS}
+fig = market_dropdown_figure(traces, ytitle="RV, weekly mean, %² (log scale)", log_y=True,
+                             yrange=[np.log10(0.05), np.log10(1500)])
+show(fig, legend=False)
+note("Realized variance before taking logs, on a log axis, same scale for all markets.",
+     "Raw variance is very skewed: the most turbulent week is about 90 (corn) to 3,900 (crude oil) times the "
+     "calmest, which is why the models forecast log RV instead.")
+```
+
+```{python}
+#| title: "Returns"
+traces = {m: [go.Bar(x=D["returns"].index, y=D["returns"][m], name="Weekly return", marker_color=MARKET_COLORS[m],
+                     marker_line_width=0, hovertemplate="%{y:.2f}%")] for m in MARKETS}
+fig = market_dropdown_figure(traces, ytitle="Weekly return (%)", yrange=[-35, 45])
+_ = fig.update_layout(bargap=0)
+show(fig, legend=False)
+note("Weekly price change of the futures contract, in percent, same scale for all markets.",
+     "Big moves cluster in time. A turbulent week is usually followed by more turbulent weeks.")
+```
+
+```{python}
+#| title: "Summary"
+s = D["summary"].set_index("market").loc[list(MARKETS)]
+t = pd.DataFrame({"Days": s["days"].astype(int), "Mean RV": s["rv_mean"], "Mean log RV": s["logrv_mean"],
+                  "SD": s["logrv_sd"], "Skew": s["logrv_skew"], "Ex. kurt.": s["logrv_kurt"]})
+t.index = [MARKETS[m] for m in t.index]
+t.index.name = "Market"
+table(t, "Daily data from the first session (Oct to Nov 2009) to 2026-09-30. RV in percent squared.")
+```
+
+```{python}
+#| title: "HAR fit"
+p = D["properties"].set_index("market").loc[list(MARKETS)]
+t = pd.DataFrame({"Day": p["har_b1"], "Week": p["har_b5"], "Month": p["har_b22"], "Sum": p["har_sum"],
+                  "ACF 1": p["acf_1"], "ADF p": p["adf_p"]})
+t.index = [MARKETS[m] for m in t.index]
+t.index.name = "Market"
+table(t, "HAR slopes on the mean log RV of the last 1, 5 and 22 days. A sum near 1 means shocks fade "
+         "slowly. ADF rejects a unit root everywhere.")
+```
+
+### Column {width=50%}
+
+```{python}
+#| title: "Forecasts: the KAN and leverage HAR draw almost the same line"
+fc = D["forecasts"]
+traces = {}
+for m in MARKETS:
+    d = fc[fc["market"] == m]
+    traces[m] = [line(d["week"], d["rv"], "Realized", GRAY, 3.0),
+                 line(d["week"], d["Lev. HAR"], "Leverage HAR", BLACK, 1.6),
+                 line(d["week"], d["LeanKAN"], "KAN", BLUE, 1.8, dash="dash"),
+                 line(d["week"], d["MLP twin"], "MLP twin", ORANGE, hidden=True),
+                 line(d["week"], d["HAR"], "HAR", "#6f767c", hidden=True, dash="dot"),
+                 line(d["week"], d["GARCH"], "GARCH", TEAL, hidden=True)]
+fig = market_dropdown_figure(traces, ytitle="log RV, weekly mean", yrange=LOGRV_RANGE)
+_ = fig.update_xaxes(range=["2019-01-01", "2021-12-31"])
+show(fig)
+note("Thick gray is what actually happened; black is leverage HAR's forecast and dashed blue the KAN's "
+     "(weekly averages, same scale as the data chart). Zoomed to 2019 to 2021: drag to zoom, double-click to "
+     "see 2015 to 2026. Click a name in the legend to add the other models.",
+     "The black and dashed blue lines sit on top of each other almost everywhere. The KAN learned "
+     "nearly the same forecast as the much simpler leverage HAR.")
+```
+
+## Row {.row-q}
+
+### Column {.tabset width=60% title="Q1. Does the KAN forecast better than HAR? No"}
+
+```{python}
+#| title: "Gap to leverage HAR"
+names = [SHORT[m] for m in MARKETS]
+XMIN, XMAX = -6, 10
+resid = D["resid"].set_index("market")
+panels = [("(a) All days", q1_all["gap_kan"], q1_all["gap_mlp"]),
+          ("(b) No spring 2020", q1_ex["gap_kan"], q1_ex["gap_mlp"]),
+          ("(c) HAR's misses", resid["gap"], None)]
+fig = make_subplots(rows=1, cols=3, shared_yaxes=True, horizontal_spacing=0.05,
+                    subplot_titles=[p[0] for p in panels])
+_ = fig.update_annotations(font=dict(size=12, color="#15191d"))
+
+
+def dots(vals, name, color, symbol, col, show_legend, filled=None, shift=0):
+    """Markers for one model in one panel. A value beyond the axis becomes a labelled arrow at the edge."""
+    v = vals.loc[list(MARKETS)].astype(float)
+    off = v > XMAX
+    sym = [symbol if f is None or f else symbol + "-open" for f in (filled or [None] * len(v))]
+    _ = fig.add_scatter(x=v.where(~off), y=names, mode="markers", name=name, legendgroup=name,
+                        showlegend=show_legend, marker=dict(color=color, size=12, symbol=sym,
+                                                            line=dict(color=color, width=2)),
+                        customdata=v, hovertemplate=name + ": %{customdata:+.1f}%<extra></extra>", row=1, col=col)
+    for x, y, o in zip(v, names, off):
+        if o:
+            _ = fig.add_annotation(x=XMAX, y=y, text=f"+{x:.1f} ▶", showarrow=False, xanchor="right",
+                                   yshift=shift, font=dict(size=11, color=color), row=1, col=col)
+
+
+for i, (title, kan, mlp) in enumerate(panels, start=1):
+    _ = fig.add_vrect(x0=XMIN, x1=0, fillcolor=BAND, line_width=0, layer="below", row=1, col=i)
+    _ = fig.add_vline(x=0, line_color="#3b4148", line_width=1, row=1, col=i)
+    if mlp is not None:
+        dots(mlp, "MLP twin", ORANGE, "square", i, i == 1, shift=-9)
+    filled = list(resid.loc[list(MARKETS), "passes_rule1"]) if mlp is None else None
+    dots(kan, "KAN", BLUE, "circle" if mlp is not None else "diamond", i, i == 1, filled, shift=9)
+_ = style(fig)
+_ = fig.update_xaxes(range=[XMIN, XMAX], dtick=5, showgrid=True, gridcolor=GRID, zeroline=False,
+                     title_text="")
+_ = fig.update_xaxes(title_text="← better · gap to lev. HAR (%) · worse →", row=1, col=2)
+_ = fig.update_yaxes(autorange="reversed", showgrid=True, gridcolor=GRID)
+_ = fig.update_layout(hovermode="closest", legend=dict(orientation="h", x=0, xanchor="left", y=1.1,
+                                                        yanchor="bottom"))
+show(fig, top=66)
+note("Each dot is one market. Left of the line (shaded) means lower forecast loss than leverage HAR. "
+     "All three panels share one scale; values past the edge are shown as arrows with their number. "
+     "Panel (a) uses all forecast days, (b) drops March to May 2020, and (c) trains the KAN only on what HAR misses; there a filled diamond passes the Holm-adjusted test.",
+     "The KAN beats HAR only in gold, by 0.7%. Its +43.8% in crude oil comes from the spring 2020 oil crash "
+     "and falls to −0.6% without it. Even trained only on what HAR misses, it passes only in natural gas.")
+```
+
+```{python}
+#| title: "QLIKE"
+t = qlike_table(D["q1"], "all").drop(columns="Best")
+t.index.name = "Market"
+table(t, "Mean QLIKE (forecast loss), 2015 to 2026. Lower is better; bold is the best model per market.",
+      bold_min_cols=MODELS)
+```
+
+```{python}
+#| title: "Without spring 2020"
+t = qlike_table(D["q1"], "without Mar-May 2020").drop(columns="Best")
+t.index.name = "Market"
+table(t, "Same forecasts without March to May 2020, when crude oil settled below zero.", bold_min_cols=MODELS)
+```
+
+### Column {width=40%}
+
+```{python}
+#| title: "Why the KAN cannot beat HAR"
+display(HTML("""<div class="why">
+<p><b>The data are almost linear.</b> Volatility today is mostly a weighted average of the last day, week and
+month. The three HAR weights add up to 0.90 to 0.96, and HAR already captures that.</p>
+<p><b>So the KAN learns the same forecast.</b> Every dot below is one week: the KAN's forecast against leverage
+HAR's. They sit on the dashed line of equal forecasts. Trained only on what HAR misses, the KAN gains
+significantly only in natural gas.</p>
+</div>"""))
+fig = go.Figure()
+_ = fig.add_scatter(x=LOGRV_RANGE, y=LOGRV_RANGE, mode="lines", line=dict(color="#3b4148", width=1.2, dash="dash"),
+                    name="equal forecasts", hoverinfo="skip", showlegend=False)
+for m in MARKETS:
+    d = fc[fc["market"] == m]
+    r = d["LeanKAN"].corr(d["Lev. HAR"])
+    _ = fig.add_scatter(x=d["Lev. HAR"], y=d["LeanKAN"], mode="markers", name=f"{SHORT[m]} (r = {r:.2f})",
+                        marker=dict(color=MARKET_COLORS[m], size=5, opacity=0.55, line_width=0),
+                        hovertemplate=f"{MARKETS[m]}<br>HAR %{{x:.2f}}, KAN %{{y:.2f}}<extra></extra>")
+_ = style(fig, xtitle="Leverage HAR forecast (log RV, weekly mean)", ytitle="KAN forecast (log RV)")
+_ = fig.update_xaxes(range=[-3.2, 5], showgrid=True, gridcolor=GRID)
+_ = fig.update_yaxes(range=[-3.2, 5], showgrid=True, gridcolor=GRID)
+_ = fig.update_layout(hovermode="closest", legend=dict(orientation="v", x=0.01, xanchor="left", y=0.99,
+                                                        yanchor="top", bgcolor="rgba(255,255,255,0.85)"))
+show(fig)
+```
+
+## Row {.row-q}
+
+### Column {width=50%}
+
+```{python}
+#| title: "Q2. Does the KAN's uncertainty warn of bigger losses? No"
+fig = go.Figure()
+_ = fig.add_vrect(x0=1.645, x1=3.2, fillcolor="#dfe9f5", line_width=0, layer="below")
+_ = fig.add_annotation(x=3.2, y=0.0, yref="paper", text="warning zone<br>(p < 0.05)", showarrow=False,
+                       xanchor="right", align="right", xshift=-4, yanchor="bottom", font=dict(size=11, color=BLUE))
+_ = fig.add_vline(x=0, line_color="#3b4148", line_width=1)
+tq = q2.loc[list(MARKETS)]
+_ = fig.add_scatter(y=[SHORT[m] for m in MARKETS], x=tq["t_hac"], mode="markers+text",
+                    marker=dict(color=BLUE, size=13), text=[f"   {v:.2f}" for v in tq["t_hac"]],
+                    textposition="middle right", textfont=dict(size=11, color=MUTED),
+                    customdata=tq[["beta", "p_one_sided"]],
+                    hovertemplate="t = %{x:.2f}<br>coefficient %{customdata[0]:.4f}<br>one-sided p "
+                                  "%{customdata[1]:.3f}<extra></extra>")
+_ = style(fig, xtitle="t-statistic of KAN uncertainty in the loss regression", legend=False)
+_ = fig.update_layout(hovermode="closest")
+_ = fig.update_xaxes(range=[-2.5, 3.2], dtick=1, showgrid=True, gridcolor=GRID)
+_ = fig.update_yaxes(autorange="reversed", showgrid=True, gridcolor=GRID)
+show(fig, legend=False)
+note("The KAN also reports how unsure it is. Each dot tests whether more uncertainty today comes before a "
+     "bigger forecast loss over the next 20 days. A useful warning would put a dot in the blue zone.",
+     "No market gets close. The KAN's uncertainty tells you nothing about when its forecasts will go wrong.")
+```
+
+### Column {width=50%}
+
+```{python}
+#| title: "Q3. Are the KAN's risk forecasts stable? Only if bounded"
+order = [("KAN-unbounded", "KAN", UNBOUNDED), ("KAN-bounded", "KAN<br>bounded", BLUE),
+         ("MLP-unbounded", "MLP", UNBOUNDED), ("MLP-bounded", "MLP<br>bounded", BLUE),
+         ("Linear", "Linear", RIVAL), ("HAR-FHS", "HAR-<br>FHS", RIVAL), ("GARCH-skewt", "GARCH", RIVAL)]
+crypto, futures = blowup_counts(D["q3_crypto"]), blowup_counts(D["q3_futures"])
+fig = make_subplots(rows=1, cols=2, shared_yaxes=True, horizontal_spacing=0.04,
+                    subplot_titles=["(a) 8 cryptocurrencies", "(b) 5 futures"])
+for col, counts in [(1, crypto), (2, futures)]:
+    vals = [int(counts.get(k, 0)) for k, _, _ in order]
+    _ = fig.add_bar(x=[lab for _, lab, _ in order], y=vals, marker_color=[c for _, _, c in order],
+                    text=vals, textposition="outside", showlegend=False, hovertemplate="%{y} days<extra></extra>",
+                    row=1, col=col)
+for name, color in [("No bound on last layer", UNBOUNDED), ("Bounded last layer", BLUE), ("Classic rival", RIVAL)]:
+    _ = fig.add_bar(x=[None], y=[None], marker_color=color, name=name, row=1, col=1)
+_ = style(fig)
+_ = fig.update_yaxes(range=[0, 120], showgrid=True, gridcolor=GRID)
+_ = fig.update_yaxes(title_text="Blow-up days", row=1, col=1)
+_ = fig.update_traces(textfont=dict(size=11, color=MUTED), cliponaxis=False)
+_ = fig.update_xaxes(tickfont=dict(size=10.5))
+_ = fig.update_annotations(font=dict(size=12, color="#15191d"))
+_ = fig.update_layout(bargap=0.25, hovermode="closest",
+                      legend=dict(orientation="h", y=-0.2, yanchor="top", x=0, xanchor="left"))
+show(fig)
+note("A blow-up day is a day when the 1% value at risk falls below −50% or the forecast standard deviation "
+     "of the return tops 50%: far too extreme to set a risk limit. Both panels share one scale. Fewer is better.",
+     f"Bounding the last layer cuts the KAN's blow-ups from {int(crypto['KAN-unbounded'])} to "
+     f"{int(crypto['KAN-bounded'])} on crypto, fewer than any rival. On futures it cuts "
+     f"{int(futures['KAN-unbounded'])} to {int(futures['KAN-bounded'])}, still above HAR-FHS (1).")
+```

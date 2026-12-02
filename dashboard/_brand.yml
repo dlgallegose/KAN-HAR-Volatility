@@ -1,0 +1,4 @@
+# Colors and fonts are set in theme-light.scss.
+
+logo:
+  small: images/favicon.png

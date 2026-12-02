@@ -1,0 +1,83 @@
+<script>
+/* Plotly measures legend and button labels once and caches the widths by text and font. Charts on
+   pages that are not yet shown get widths of zero, so their labels overlap. When a page is shown, nudge
+   the label font size by a hundredth of a pixel: Plotly then measures again, and nothing visibly changes. */
+(function () {
+  function withPlotly(cb) {
+    if (window.Plotly) cb(window.Plotly);
+    else if (window.require) window.require(['plotly'], cb);
+  }
+  function fix(root) {
+    withPlotly(function (Plotly) {
+      root.querySelectorAll('.js-plotly-plot').forEach(function (el) {
+        if (el.offsetWidth === 0 || !el.layout) return;
+        var n = (Number(el.getAttribute('data-fixes')) || 0) + 1;
+        el.setAttribute('data-fixes', n);
+        var upd = {};
+        var lf = (el.layout.legend && el.layout.legend.font && el.layout.legend.font.size) || 12;
+        upd['legend.font.size'] = Math.round(lf * 10) / 10 + 0.01 * n;
+        (el.layout.annotations || []).forEach(function (a, i) {
+          var af = (a.font && a.font.size) || 12;
+          upd['annotations[' + i + '].font.size'] = Math.round(af * 10) / 10 + 0.01 * n;
+        });
+        (el.layout.updatemenus || []).forEach(function (m, i) {
+          var mf = (m.font && m.font.size) || 12;
+          upd['updatemenus[' + i + '].font.size'] = Math.round(mf * 10) / 10 + 0.01 * n;
+        });
+        Plotly.relayout(el, upd);
+        /* Bar value labels are measured the same way, so nudge their size too. */
+        var withText = [];
+        el.data.forEach(function (t, i) { if (t.texttemplate || t.text) withText.push(i); });
+        if (withText.length) {
+          var sizes = withText.map(function (i) {
+            var f = el.data[i].textfont && el.data[i].textfont.size;
+            return Math.round((f || 11) * 10) / 10 + 0.01 * n;
+          });
+          Plotly.restyle(el, {'textfont.size': sizes}, withText);
+        }
+      });
+    });
+  }
+  document.addEventListener('shown.bs.tab', function (e) {
+    var id = e.target.getAttribute('data-bs-target');
+    var pane = id ? document.querySelector(id) : null;
+    setTimeout(function () { fix(pane || document); }, 30);
+  });
+  window.addEventListener('load', function () {
+    var ready = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+    ready.then(function () { setTimeout(function () { fix(document); }, 50); });
+  });
+})();
+</script>
+<script>
+/* Charts fill their cards. Plotly only listens to window resizes, so a card that changes size for another
+   reason (a breakpoint, a tab shown, fonts loading) would keep a stale chart size. Watch each chart's
+   container and resize the chart whenever the container changes. */
+(function () {
+  if (!('ResizeObserver' in window)) return;
+  var pending = new Set(), raf = 0;
+  function flush() {
+    raf = 0;
+    pending.forEach(function (el) {
+      if (window.Plotly && el.offsetWidth > 0 && el.offsetHeight > 0 && el.layout) window.Plotly.Plots.resize(el);
+    });
+    pending.clear();
+  }
+  var ro = new ResizeObserver(function (entries) {
+    entries.forEach(function (e) {
+      var el = e.target.classList.contains('js-plotly-plot') ? e.target : e.target.querySelector('.js-plotly-plot');
+      if (el) pending.add(el);
+    });
+    if (!raf) raf = requestAnimationFrame(flush);
+  });
+  function watch() {
+    document.querySelectorAll('.js-plotly-plot').forEach(function (el) {
+      if (el.dataset.watched) return;
+      el.dataset.watched = '1';
+      ro.observe(el.parentElement || el);
+    });
+  }
+  window.addEventListener('load', watch);
+  document.addEventListener('DOMContentLoaded', watch);
+})();
+</script>
