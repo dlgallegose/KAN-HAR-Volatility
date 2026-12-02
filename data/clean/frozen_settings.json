@@ -1,0 +1,72 @@
+{
+  "rule": "lowest validation QLIKE (Gaussian), then family by validation NLL",
+  "train_dates": [
+    "2000-02-04",
+    "2003-12-31"
+  ],
+  "val_dates": [
+    "2004-01-02",
+    "2005-12-30"
+  ],
+  "models": {
+    "LeanKAN": {
+      "settings": {
+        "bottleneck": 4,
+        "hidden": 64,
+        "grid": 4,
+        "lr": 0.03
+      },
+      "family": "gaussian",
+      "total_params": 10370,
+      "val_qlike": 0.3449067191762763,
+      "val_nll": {
+        "gaussian": 1.043728419293666,
+        "student_t": 1.1433737606391206
+      }
+    },
+    "EfficientKAN": {
+      "settings": {
+        "width": 16,
+        "grid": 5,
+        "lr": 0.003
+      },
+      "family": "student_t",
+      "total_params": 3680,
+      "val_qlike": 0.3396666641263463,
+      "val_nll": {
+        "gaussian": 1.0874278250549143,
+        "student_t": 1.0742640961706644
+      }
+    },
+    "MLP_LeanKAN": {
+      "architecture": "MLP",
+      "matched_to": "LeanKAN",
+      "settings": {
+        "width": 52,
+        "lr": 0.003
+      },
+      "family": "student_t",
+      "total_params": 10366,
+      "val_qlike": 0.36351813528412213,
+      "val_nll": {
+        "gaussian": 1.117034808039569,
+        "student_t": 1.10397662414857
+      }
+    },
+    "MLP_EfficientKAN": {
+      "architecture": "MLP",
+      "matched_to": "EfficientKAN",
+      "settings": {
+        "width": 20,
+        "lr": 0.003
+      },
+      "family": "gaussian",
+      "total_params": 3742,
+      "val_qlike": 0.45311946555468696,
+      "val_nll": {
+        "gaussian": 1.0478816647859257,
+        "student_t": 1.0525793239383432
+      }
+    }
+  }
+}
